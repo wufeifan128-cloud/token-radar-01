@@ -44,11 +44,12 @@ header.hero p.lede b { color: var(--text); font-weight: 600; }
 .model code { font-family: var(--mono); color: var(--text); font-size: 13px; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
 .model b { color: var(--text); }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
-.controls input[type="search"], .controls select {
+.controls input[type="search"], .controls input[type="number"], .controls select {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px;
 }
 .controls input[type="search"] { flex: 1 1 200px; min-width: 160px; }
+.controls input[type="number"] { flex: 0 1 130px; min-width: 110px; }
 .controls select { max-width: 190px; }
 .controls label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
 .tabs { display: flex; gap: 8px; margin: 0 0 12px; }
@@ -58,7 +59,10 @@ header.hero p.lede b { color: var(--text); font-weight: 600; }
 }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
 .count { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
-table.board { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+/* Narrow screens: the 6-column board keeps its width and scrolls sideways
+   inside this container instead of squeezing its columns. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.board { width: 100%; min-width: 640px; border-collapse: collapse; background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 table.board th, table.board td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); }
 table.board thead th { background: var(--panel-2); font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); white-space: nowrap; }
 table.board thead th button { all: unset; cursor: pointer; color: inherit; font: inherit; }
@@ -98,3 +102,14 @@ dialog.detail::backdrop { background: rgba(3, 7, 18, 0.72); }
 .farm li b { color: var(--accent); }
 .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
 footer.foot { color: var(--faint); font-size: 12.5px; margin-top: 20px; }
+
+@media (max-width: 640px) {
+  .wrap { padding: 16px 12px 40px; }
+  header.hero h1 { font-size: 23px; }
+  .stat { min-width: 100px; padding: 8px 10px; }
+  .stat .num { font-size: 18px; }
+  .controls input[type="search"] { flex-basis: 100%; }
+  .controls input[type="number"] { flex: 1 1 130px; }
+  table.board th, table.board td { padding: 8px 9px; }
+  .detail-inner { padding: 14px 14px 12px; }
+}

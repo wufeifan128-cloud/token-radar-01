@@ -10,7 +10,7 @@
   var app = document.getElementById('board');
   app.setAttribute('aria-busy', 'false');
 
-  var state = { q: '', category: 'all', chain: 'all', watchOnly: false, tab: 'board', sort: 'implied', dir: -1, selected: null };
+  var state = { q: '', category: 'all', chain: 'all', watchOnly: false, tvlMin: null, tvlMax: null, tab: 'board', sort: 'implied', dir: -1, selected: null };
   var watchSet = {};
   (DATA.watchlist || []).forEach(function (s) { watchSet[s] = true; });
   var floor = DATA.floor_usd;
@@ -77,6 +77,8 @@
       if (state.watchOnly && !watchSet[r.slug]) return false;
       if (state.category !== 'all' && (r.category || 'Other') !== state.category) return false;
       if (state.chain !== 'all' && (r.chains || []).indexOf(state.chain) < 0) return false;
+      if (state.tvlMin !== null && r.tvl_usd < state.tvlMin) return false;
+      if (state.tvlMax !== null && r.tvl_usd > state.tvlMax) return false;
       if (state.q) {
         var q = state.q.toLowerCase();
         if ((r.name + ' ' + r.slug).toLowerCase().indexOf(q) < 0) return false;
@@ -161,10 +163,19 @@
       el('option', { value: 'all', text: 'All chains' }),
       chains.map(function (c) { return el('option', { value: c, text: c }); }));
     ch.value = state.chain;
+    // TVL range, in USD; either end may be left empty. Typing re-filters the
+    // table in place (renderTableOnly) so the input keeps focus, like search.
+    function parseTvl(v) {
+      if (v === '' || v === null || v === undefined) return null;
+      var n = Number(v);
+      return isFinite(n) && n >= 0 ? n : null;
+    }
+    var tvlMin = el('input', { type: 'number', min: '0', step: '1000000', placeholder: 'Min TVL $', value: state.tvlMin === null ? '' : String(state.tvlMin), 'aria-label': 'Minimum TVL in USD', oninput: function (e) { state.tvlMin = parseTvl(e.target.value); renderTableOnly(); } });
+    var tvlMax = el('input', { type: 'number', min: '0', step: '1000000', placeholder: 'Max TVL $', value: state.tvlMax === null ? '' : String(state.tvlMax), 'aria-label': 'Maximum TVL in USD', oninput: function (e) { state.tvlMax = parseTvl(e.target.value); renderTableOnly(); } });
     var chk = el('label', { class: 'check' },
       el('input', { type: 'checkbox', checked: state.watchOnly ? true : null, onchange: function (e) { state.watchOnly = e.target.checked; render(); } }),
       'Watchlist only (TVL \u2265 ' + usd(floor) + ')');
-    wrap.appendChild(el('div', { class: 'controls' }, q, cat, ch, chk));
+    wrap.appendChild(el('div', { class: 'controls' }, q, cat, ch, tvlMin, tvlMax, chk));
   }
 
   var tableHost = null;
@@ -199,7 +210,7 @@
     if (list.length === 0) {
       host.appendChild(el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.watchOnly = false; render(); } })));
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.watchOnly = false; state.tvlMin = null; state.tvlMax = null; render(); } })));
       return host;
     }
     var t = el('table', { class: 'board' });
@@ -295,7 +306,7 @@
     app.textContent = '';
     var wrap = renderHead();
     renderControls(wrap);
-    tableHost = el('div');
+    tableHost = el('div', { class: 'table-scroll' });
     tableHost.appendChild(renderTable());
     wrap.appendChild(tableHost);
     wrap.appendChild(el('footer', { class: 'foot', text: 'Snapshot: DefiLlama protocols API, fetched 2026-11-14. Board: ' + DATA.board_size + ' rows, watchlist ' + DATA.watchlist_size + ' of ' + DATA.watchlist_size + ' covered. Model radar-2. All figures from the sealed snapshot; nothing here is fetched over the network.' }));

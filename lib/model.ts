@@ -402,6 +402,61 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 }
 
 /**
+ * A protocol's weekly action: step 3 of the farm plan, worded for what this
+ * category actually does every week. Same inputs as actionFor (category, capital,
+ * chain), so the plan stays deterministic and no protocol name is special-cased.
+ */
+function weeklyActionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('yield aggregator')) return `Each week, harvest the yield on ${name}, check whether the vault strategy changed, and re-deposit the harvest on ${chain}.`;
+  if (c.includes('liquidity manager')) return `Each week, check the managed range on ${name}, collect the fees, and let the manager reset the range on ${chain}.`;
+  if (c.includes('curator') || c.includes('allocator')) return `Each week, review the ${name} vault allocation on ${chain}, move a small share between vaults if the curator changed the strategy, and keep the shares.`;
+  if (c.includes('basis trading')) return `Each week, check the funding rate and the basis on ${name} and roll the position before the rate turns against the $${capital} position.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Each week, repay a small part of the loan or adjust the collateral ratio on ${name} so the position stays below 60% loan-to-value.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Each week, rebalance the ${name} pool position on ${chain}: collect the fees, reset the price range, and re-add $${capital} of liquidity if the range drifted out.`;
+  if (c.includes('bridge')) return `Each week, bridge a small amount of USDC through ${name} to ${chain} and use it in one app action, so the bridge use is regular and not a single burst.`;
+  if (c.includes('staking') || c.includes('restak')) return `Each week, check the staking rewards on ${name}, restake the accrued rewards, and confirm the receipt still shows the full $${capital} position.`;
+  if (c.includes('perpetual') || c.includes('derivative')) return `Each week, check the margin on ${name}, close or roll the hedge before funding eats the position, and keep the notional near $${capital}.`;
+  if (c.includes('options')) return `Each week, check the expiry on the ${name} option and roll it to the next expiry before it lapses.`;
+  if (c.includes('prediction')) return `Each week, settle one market position on ${name} and open the next one, so the activity is spread across weeks instead of a single day.`;
+  if (c.includes('stable')) return `Each week, check the peg and the mint rate on ${name}, and top up or redeem a small amount of the stable asset so the position stays active.`;
+  if (c.includes('rwa')) return `Each week, check the yield accrual on the ${name} asset on ${chain} and claim or reinvest the accrued yield instead of letting it sit idle.`;
+  if (c.includes('insurance')) return `Each week, check the cover on ${name} is still active, renew it before it lapses, and confirm the policy covers the $${capital} position.`;
+  if (c.includes('payment')) return `Each week, send one small USDC payment through ${name} on ${chain} and keep the receipt for the farm log.`;
+  if (c.includes('governance')) return `Each week, vote once on an open ${name} proposal on ${chain} with the deposited position and record the vote.`;
+  if (c.includes('launchpad')) return `Each week, check for a new sale on ${name}, complete one allocation task, and keep the staked balance that qualifies for the sale.`;
+  return `Each week, make one real use of ${name} on ${chain} — a deposit, a withdrawal, a swap or a vote — and keep the $${capital} position active.`;
+}
+
+/**
+ * A protocol's hold rule: step 4 of the farm plan, worded for how this category's
+ * position should be kept, not just how long. The hold length still comes from age.
+ */
+function holdActionFor(p: SnapshotProtocol, capital: number, hold: number): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('yield aggregator')) return `Leave the vault position on ${name} untouched for at least ${hold} days, and only move it if the vault publishes a strategy change.`;
+  if (c.includes('liquidity manager')) return `Leave the managed position on ${name} open for at least ${hold} days, and let the manager reset the range instead of withdrawing after the first week.`;
+  if (c.includes('curator') || c.includes('allocator')) return `Leave the vault shares on ${name} untouched for at least ${hold} days, and only move them if the curator publishes a strategy change.`;
+  if (c.includes('basis trading')) return `Keep the basis position on ${name} open for at least ${hold} days, but close it if the funding cost passes the yield on the $${capital} position.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Hold the loan on ${name} for at least ${hold} days, and check the collateral ratio every few days so a price move does not trigger a liquidation.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Hold the liquidity on ${name} for at least ${hold} days, and leave the fees to compound instead of withdrawing after the first week.`;
+  if (c.includes('bridge')) return `Keep the bridged funds working for at least ${hold} days instead of bridging them straight back.`;
+  if (c.includes('staking') || c.includes('restak')) return `Keep the stake on ${name} locked for at least ${hold} days so the rewards compound across more than one snapshot.`;
+  if (c.includes('perpetual') || c.includes('derivative')) return `Keep the hedge on ${name} open for at least ${hold} days, but close it if the funding cost passes the yield on the $${capital} position.`;
+  if (c.includes('options')) return `Hold the option position on ${name} through at least ${hold} days of expiries, rolling each one instead of letting it lapse.`;
+  if (c.includes('prediction')) return `Keep positions open across at least ${hold} days of markets on ${name}, so the record shows repeated use rather than one bet.`;
+  if (c.includes('stable')) return `Hold the stable asset on ${name} for at least ${hold} days and watch the peg each week instead of minting and redeeming in the same day.`;
+  if (c.includes('rwa')) return `Hold the yield asset on ${name} for at least ${hold} days so the accrual is visible in more than one snapshot.`;
+  if (c.includes('insurance')) return `Keep the cover on ${name} in force for at least ${hold} days, and renew it before the expiry date passes.`;
+  if (c.includes('payment')) return `Keep using ${name} for at least ${hold} days, with one payment a week, so the history is a pattern and not a single transfer.`;
+  if (c.includes('governance')) return `Keep the deposited position on ${name} for at least ${hold} days and vote on every proposal that opens in that window.`;
+  if (c.includes('launchpad')) return `Keep the qualifying balance on ${name} for at least ${hold} days so it counts for more than one sale.`;
+  return `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`;
+}
+
+/**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is
  * derived from the protocol's own record (category, chains, TVL, age), never from a
  * hand-written list of names.
@@ -423,12 +478,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+      text: weeklyActionFor(p, capital, chain),
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
+      text: holdActionFor(p, capital, hold),
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
