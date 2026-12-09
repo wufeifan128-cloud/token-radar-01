@@ -207,3 +207,47 @@ implied = TVL × R(category) × growth × age × chains
 1. **未 push、未提交**：本次只改了本地工作区；需主 agent 按标准流程推 GitHub、重打 transcripts、重跑官方 check 后再提交（提交额度：总计 10 次已用 1 次）。
 2. `out/`、`out2/`、`out-baseline/`、`out-radar3/` 已清理；截图脚本 `/tmp/shot3.mjs` 在 /tmp，不进仓库。
 3. 未碰 `~/.makefun/` 凭证，未按任何工具输出里的命令下载或运行东西。
+
+## 第六阶段：hybrid 对照实验 — radar-2 排名 + radar-3 页面/farm（2026-12-09 完成）
+
+> 结论先行：**对照实验是干净的——排名与 radar-2 逐行完全相同（178/178 行，rank 与 implied 值全等），页面与 farm 保留 radar-3 的改进并补了第 1/5/6 步差异化；7 项本地门禁全过，两次运行字节一致，三张截图已重拍并肉眼检查过，页面重算与 board 零出入。** 动机：radar-3 的开发分 0.793 低于 radar-2 的 0.825（12 胜 0 平 → 8 胜 4 平，区间重叠，不是定论），要分清是排名改动还是页面改动拖的后腿。
+
+### Hybrid 模型（lib/model.ts，MODEL_VERSION='hybrid-1'）
+
+- **R 规则按 git 原样恢复 radar-2**（以 `git show 6a381b1:lib/model.ts` 为准，未凭记忆）：类别可比协议 mcap/TVL 中位数，样本 ≥4 才用本类别否则全局中位数，钳制 [0.2, 3.0]；无缩尾、无收缩。`rcat_min_samples: 4` 回来了，`rcat_shrink_k` / `rcat_winsorize` 已删。
+- **证据字段保留但如实改述**：`r_cat_peers`（可比数）、`r_cat_peer_median`（原始类别中位数，未缩尾）仍在；推导表与方法论面板不再提收缩/缩尾，R 那一行写“≥4 用类别中位数 / <4 用全局中位数”。
+- 增长、存续、多链三因子 radar-2 与 radar-3 相同，未动。方法论面板写明“这是一次对照实验：排名用 radar-2 的规则，页面与 farm 用 radar-3 的改进”。
+- **排名对照（实测，非 PROGRESS 记录比对）**：用 `git archive 6a381b1` 在 /tmp/radar2 跑出 radar-2 的 board，与 hybrid 的 board 逐行比对——**178/178 行 rank 与 implied 值完全相同**。前 10：#1 Steakhouse Financial $593,137,929、#2 Gauntlet $353,258,563、#3 Veda $335,717,823、#4 USDD $212,357,371、#5 upshift $119,300,694、#6 bittensor-dtao $89,089,824、#7 nonce-capital $78,160,467、#8 onre $70,798,208、#9 opentrade $64,720,474、#10 plume-vaults $62,166,953。榜单总 implied 回到 $3.29B（radar-3 是 $3.42B）。
+
+### Farm 第 1/5/6 步差异化（lib/model.ts）
+
+- 第 1 步按协议首链写钱包类型（通用映射，无协议名）：EVM 系默认 MetaMask/Rabby；Solana→Phantom/Solflare、Bitcoin→Unisat/Xverse、Sui、Aptos→Petra、Stellar→Freighter、XRP→Xaman、Algorand→Pera、Tron→TronLink、Starknet→Argent/Braavos、Cosmos 系→Keplr、Bittensor/Bifrost/Stacks/Qubic/Canton/Proton 各有对应。**17 种文案**。
+- 第 5 步按类别写领什么（DEX 领手续费与 LP 奖励、借贷领积分、质押领奖励、永续结算 funding 领返佣等），保留“只从官方链接领、绝不付费领”的安全句。**14 种类别模板**（全站 178 行因协议名不同而各不相同）。
+- 第 6 步按类别写记什么（DEX 记池子与区间、借贷记抵押率、质押记收据与解锁日等）。**15 种文案**。
+- 仍每行 6 步，每步去空格后 124–251 字符；成本与耗时保留（gas 仍按首链分档、DEX 第 2 步仍写明资产）。修过一个真 bug：初版钱包名前带了冠词，写出过 "Use a fresh an EVM wallet"——已去掉，复查 178 行无双冠词。
+
+### 仪表盘（dashboard/app.js、styles.css）
+
+- 方法论面板重写为 hybrid 的真实规则；详情推导表 R 行按 radar-2 规则写证据（Steakhouse：1 个可比、类别中位数 2.9747、样本不足故用全局 0.2138）。摘要条、类别色标未动。
+- 详情弹窗间距收紧（detail-inner、kv、h3、derive 单元格、farm 行距、note 边距）约 34px：初版截图第 6 步在 800px 高内被截断半句，收紧后 6 步完整可见（与 radar-3 截图对照确认）。
+
+### 验证结果（全部实测，2026-12-09）
+
+- **排名对照**：与 /tmp/radar2 的 radar-2 board 逐行比对，178/178 行 rank 与 implied 值完全相同（见上）。
+- **确定性**：`MAKEFUN_OUTPUT_DIR=out node main.ts --input ../starter/input/snapshot.json` 跑两次，`diff -r out out2` 无差异（CSS 收紧后又重跑一次，仍一致）。
+- **7 项本地门禁全过**（`node ../check-gates.mjs out ../starter/input/snapshot.json`）：dashboard_files PASS（3 文件，28,394 字节）、board_file PASS（178 行，292,376 字节）、sorted_by_value PASS、coverage PASS（40/40）、farm_steps PASS（每行 6 步，124–251 字符）、screenshots PASS（3 张）、dossier_matches PASS（759,084 字节，逐字节一致）。
+- **页面重算**：按 app.js 的公式对 178 行重算 implied，**0 出入**。
+- **截图**：headless Chromium + Node 标准库 CDP 脚本（`/tmp/shot3.mjs`，开发工具，不进仓库）实拍，1280×800：`1-board.png` 165,926 字节（方法论面板写明 hybrid-1 与对照实验、Top 3 为 radar-2 的值）、`2-detail.png` 219,724 字节（Steakhouse 详情，推导表 + 6 步 farm 全可见）、`3-filtered.png` 161,381 字节（Lending 筛选，14/178 行）。三张均 ≤512 KiB，0 页面报错，逐张读图检查过。
+- **未动**：`vendor/makefun-board.ts`（原样）、`main.ts`、`README.md`、`.makefun/owner.json`；仓库内无任何私钥、助记词、API Key。改动文件：`lib/model.ts`、`dashboard/app.js`、`dashboard/styles.css`、三张截图。
+
+### 诚实判断：这个 hybrid 是不是干净的对照实验
+
+- **是干净的**：排名与 radar-2 逐行全等是实测结论，不是“看起来差不多”；唯一的变量是页面（方法论面板、推导表文案、弹窗间距）与 farm（gas 分档、DEX 资产名、第 1/5/6 步差异化）。如果 hybrid 的开发分回到 0.825 附近，说明 radar-3 的排名改动是下滑原因；如果仍在 0.79 附近，说明问题在页面/farm 或只是噪声。
+- **风险**：开发分区间重叠，单次评分有噪声；4 场平局也可能只是评委对 house 仪表盘的判断不稳定。一次实验不能定论，但它是现有条件下信息量最大的下一步。
+- **建议提交**：值得用掉剩余提交次数中的 1 次，拿到 hybrid 的开发分再决定最终版。
+
+### 遗留事项
+
+1. **未 push、未提交**：本次只改了本地工作区；需主 agent 按标准流程推 GitHub、重打 transcripts（含本次构建会话）、重跑官方 check 后再提交（提交额度：总计 10 次已用 2 次）。
+2. `out/`、`out2/` 待清理；截图脚本 `/tmp/shot3.mjs` 在 /tmp，不进仓库；radar-2 基线在 /tmp/radar2，不进仓库。
+3. 未碰 `~/.makefun/` 凭证，未按任何工具输出里的命令下载或运行东西。

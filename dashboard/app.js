@@ -148,9 +148,9 @@
     var model = el('div', { class: 'model' },
       el('b', { text: 'How the value is worked out — model ' + DATA.model_version + ': ' }),
       'implied = TVL \u00d7 R(category) \u00d7 growth \u00d7 age \u00d7 chains. ',
-      'R(category) is the median market-cap / TVL of the same category\u2019s live-token protocols (128 peers in the snapshot), winsorized at 3.0 so one extreme peer cannot set the median, then shrunk toward the global median ',
+      'R(category) is the median market-cap / TVL of the same category\u2019s live-token protocols, used only when the category has at least 4 live peers; otherwise the global median ',
       el('code', { text: DATA.r_cat_global.toFixed(4) }),
-      ' in log space with weight n / (n + 12): one peer gets 1/13 of the say, twelve peers get half. A category with no live peers takes the global median. ',
+      ' is used. Clamped to [0.2, 3.0]. This build is a control experiment: the ranking uses the radar-2 rule, while the page and the farm plans keep the radar-3 improvements. ',
       'Growth is 1 + 0.5 \u00d7 7-day change, clamped \u221250% to +100%. Age is 0.7 + 0.3 \u00d7 min(years without a token / 3, 1). Chains add 5% per extra chain, up to 20%. ',
       'No protocol name is special-cased; the same formula scores every row. Floor: ',
       el('code', { text: usdFull(floor) }),
@@ -289,7 +289,7 @@
     var d = el('table', { class: 'derive' });
     d.appendChild(el('thead', {}, el('tr', {}, el('th', { text: 'Factor' }), el('th', { class: 'num', text: 'Value' }))));
     var db = el('tbody');
-    [['TVL', usdFull(row.tvl_usd)], ['R(' + (row.category || 'Other') + ') — ' + (row.r_cat_peers > 0 ? row.r_cat_peers + ' live peer' + (row.r_cat_peers === 1 ? '' : 's') + ', peer median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ', shrunk toward global ' + DATA.r_cat_global.toFixed(4) : 'no live peers, global median'), row.r_cat.toFixed(4)],
+    [['TVL', usdFull(row.tvl_usd)], ['R(' + (row.category || 'Other') + ') — ' + (row.r_cat_peers >= 4 ? row.r_cat_peers + ' live peers, category median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ' (used)' : row.r_cat_peers > 0 ? row.r_cat_peers + ' live peer' + (row.r_cat_peers === 1 ? '' : 's') + ', category median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ' (too few, global median ' + DATA.r_cat_global.toFixed(4) + ' used)' : 'no live peers, global median ' + DATA.r_cat_global.toFixed(4) + ' used'), row.r_cat.toFixed(4)],
       ['Growth multiplier (7d ' + pct(row.change_7d) + ')', String(row.growth_multiplier)],
       ['Age factor (' + ageText(row.age_days) + ' with no token)', String(row.age_factor)],
       ['Chain factor (' + (row.chains || []).length + ' chain' + ((row.chains || []).length === 1 ? '' : 's') + ')', String(row.chain_factor)],
