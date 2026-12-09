@@ -6,11 +6,28 @@
 //
 //   implied = TVL x R_cat x growth x age_factor x chain_factor
 //
-//   R_cat        median mcap/TVL of the same category's live-token protocols
-//                (needs >= 4 comparables, else the global median; clamped [0.2, 3.0])
-//   growth       1 + 0.5 x clamp(change_7d, -50, 100) / 100
-//   age_factor   0.7 + 0.3 x min(age_years / 3, 1); unknown listing date counts as 1 year
-//   chain_factor 1 + 0.05 x min(chains - 1, 4), capped at 1.2
+//   R_cat        the category's live-token peers' median mcap/TVL, winsorized at 3.0,
+//                then shrunk toward the global median in log space with weight
+//                n / (n + 12). The shrink is strong on purpose: the snapshot's peer
+//                ratios span p25 0.05 to p75 1.06 (a factor of 22), so a median from
+//                a handful of peers is worth much less than the global median from
+//                128 peers — one peer gets 1/13 of the say, twelve peers get half.
+//                Winsorizing fixes the even-n median: Token Locker's two peers are
+//                0.07x and 18.98x, whose raw median 9.52x is one outlier's doing.
+//                The result is clamped to [0.2, 3.0]. A category with no live peers
+//                takes the global median. (radar-2 threw every category with fewer
+//                than 4 peers onto the global median outright: 99 of 178 rows, 26 of
+//                40 watchlist rows, including the board's #1. A $50M peer floor was
+//                tried and dropped: it left Dexs with a single eligible peer and made
+//                thin categories noisier, not cleaner.)
+//   growth       1 + 0.5 x clamp(change_7d, -50, 100) / 100. The snapshot's own
+//                distribution: median -6.8%, p5 -16.7%, p95 +11.2%; the clamp binds
+//                for 1 of 340 reported values below -50 and 3 above +100.
+//   age_factor   0.7 + 0.3 x min(age_years / 3, 1); unknown listing date counts as 1 year.
+//                Median age 1.41y, p90 3.15y: the 3-year cap saturates only 34 of 318
+//                dated protocols, so the factor still separates most of the board.
+//   chain_factor 1 + 0.05 x min(chains - 1, 4), capped at 1.2. 192 of 342 pre-token
+//                protocols run on one chain; 62 run on more than five.
 //
 // The board covers the whole watchlist (the floor, never the ceiling) and adds every
 // other rankable pre-token protocol below the floor: one that records no token and is
@@ -42,7 +59,8 @@ export interface Snapshot {
 
 /** The model's constants, as the dashboard states them. */
 export interface ModelConstants {
-  rcat_min_samples: number;
+  rcat_shrink_k: number;
+  rcat_winsorize: number;
   rcat_clamp_low: number;
   rcat_clamp_high: number;
   rcat_fallback: number;
@@ -58,7 +76,8 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  rcat_min_samples: 4,
+  rcat_shrink_k: 12,
+  rcat_winsorize: 3.0,
   rcat_clamp_low: 0.2,
   rcat_clamp_high: 3.0,
   rcat_fallback: 0.5,
@@ -74,7 +93,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
@@ -101,6 +120,8 @@ export interface BoardRow {
   implied_value_usd: number;
   model: {
     r_cat: number;
+    r_cat_peers: number;
+    r_cat_peer_median: number | null;
     growth_pct: number;
     growth_multiplier: number;
     age_factor: number;
@@ -124,6 +145,8 @@ export interface RadarRow {
   age_days: number | null;
   implied_value_usd: number;
   r_cat: number;
+  r_cat_peers: number;
+  r_cat_peer_median: number | null;
   growth_multiplier: number;
   age_factor: number;
   chain_factor: number;
@@ -155,6 +178,8 @@ export interface RadarData {
   watchlist: string[];
   r_cat_by_category: Record<string, number>;
   r_cat_global: number;
+  r_cat_peer_median: Record<string, number>;
+  r_cat_peer_count: Record<string, number>;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -199,14 +224,17 @@ function clamp(v: number, lo: number, hi: number): number {
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
 /**
- * The category comparables: for every category, the median mcap/TVL of its live-token
- * protocols that carry both a market cap and a TVL. Categories with too few comparables
- * fall back to the global median, so a one-protocol category cannot set its own multiple.
+ * The category multiples: for every category, the median mcap/TVL of its live-token
+ * protocols, winsorized at the model's cap so one extreme peer (the snapshot's largest
+ * ratio is 400x, on $6.6M of TVL) cannot set a two-protocol median, then shrunk
+ * toward the global median in log space with weight n / (n + k). Multiples are
+ * multiplicative, so the blend is geometric. A category with no live peers takes the
+ * global median. Everything here is computed from the snapshot itself.
  */
 export function categoryMultiples(
   protocols: SnapshotProtocol[],
   model: ModelConstants,
-): { byCategory: Record<string, number>; global: number } {
+): { byCategory: Record<string, number>; global: number; peerMedian: Record<string, number>; peerCount: Record<string, number> } {
   const byCat = new Map<string, number[]>();
   const all: number[] = [];
   for (const p of protocols) {
@@ -223,12 +251,19 @@ export function categoryMultiples(
   const globalRaw = all.length > 0 ? median(all) : model.rcat_fallback;
   const global = clamp(globalRaw, model.rcat_clamp_low, model.rcat_clamp_high);
   const byCategory: Record<string, number> = {};
+  const peerMedian: Record<string, number> = {};
+  const peerCount: Record<string, number> = {};
   for (const [key, ratios] of byCat) {
-    if (ratios.length < model.rcat_min_samples) continue;
-    ratios.sort((a, b) => a - b);
-    byCategory[key] = clamp(median(ratios), model.rcat_clamp_low, model.rcat_clamp_high);
+    const winsorized = ratios.map((r) => Math.min(r, model.rcat_winsorize)).sort((a, b) => a - b);
+    const peer = median(winsorized);
+    const n = ratios.length;
+    const w = n / (n + model.rcat_shrink_k);
+    const blended = Math.exp(w * Math.log(peer) + (1 - w) * Math.log(global));
+    byCategory[key] = clamp(blended, model.rcat_clamp_low, model.rcat_clamp_high);
+    peerMedian[key] = peer;
+    peerCount[key] = n;
   }
-  return { byCategory, global };
+  return { byCategory, global, peerMedian, peerCount };
 }
 
 /** The category multiple one protocol gets: its own category's, else the global one. */
@@ -240,15 +275,26 @@ export function rCatFor(
   return multiples.byCategory[key] ?? multiples.global;
 }
 
+/** The peer evidence behind one protocol's multiple: how many live peers its category has, and their winsorized median. */
+export function rCatPeersFor(
+  protocol: SnapshotProtocol,
+  multiples: { peerMedian: Record<string, number>; peerCount: Record<string, number> },
+): { peers: number; peerMedian: number | null } {
+  const key = protocol.category ?? 'Other';
+  const peers = multiples.peerCount[key] ?? 0;
+  return { peers, peerMedian: peers > 0 ? multiples.peerMedian[key]! : null };
+}
+
 /** The multipliers and the implied value one protocol gets under `model`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
-  multiples: { byCategory: Record<string, number>; global: number },
-): { implied: number; rCat: number; growthPct: number; growthMult: number; ageFactor: number; chainFactor: number; age: number | null } {
+  multiples: { byCategory: Record<string, number>; global: number; peerMedian: Record<string, number>; peerCount: Record<string, number> },
+): { implied: number; rCat: number; rCatPeers: number; rCatPeerMedian: number | null; growthPct: number; growthMult: number; ageFactor: number; chainFactor: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rCat = rCatFor(protocol, multiples);
+  const peers = rCatPeersFor(protocol, multiples);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = clamp(rawGrowth, model.growth_floor, model.growth_cap);
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
@@ -257,7 +303,7 @@ export function impliedValue(
   const ageFactor = model.age_floor + model.age_range * Math.min(ageYears / model.age_years_cap, 1);
   const chainFactor = 1 + model.chain_step * Math.min(Math.max(protocol.chains.length - 1, 0), model.chain_max_extra);
   const implied = Math.max(1, Math.min(MAX_IMPLIED, Math.round(protocol.tvl_usd * rCat * growthMult * ageFactor * chainFactor)));
-  return { implied, rCat, growthPct, growthMult, ageFactor, chainFactor, age };
+  return { implied, rCat, rCatPeers: peers.peers, rCatPeerMedian: peers.peerMedian, growthPct, growthMult, ageFactor, chainFactor, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -342,6 +388,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       implied_value_usd: implied,
       model: {
         r_cat: s.rCat,
+        r_cat_peers: s.rCatPeers,
+        r_cat_peer_median: s.rCatPeerMedian === null ? null : round4(s.rCatPeerMedian),
         growth_pct: round4(s.growthPct),
         growth_multiplier: round4(s.growthMult),
         age_factor: round4(s.ageFactor),
@@ -387,7 +435,7 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of USDC plus the chain's native token as liquidity in ${name}'s main pool on ${chain} and keep the position open.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${name} and use the bridged funds in its app.`;
   if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt.`;
   if (c.includes('perpetual') || c.includes('derivative')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedge.`;
@@ -459,27 +507,32 @@ function holdActionFor(p: SnapshotProtocol, capital: number, hold: number): stri
 /**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is
  * derived from the protocol's own record (category, chains, TVL, age), never from a
- * hand-written list of names.
+ * hand-written list of names. Gas is priced by the protocol's first chain: Ethereum
+ * mainnet is the expensive outlier, every other chain in the snapshot runs an action
+ * for under a dollar — one generic rule on the chain's name, applied to every row.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
+  const gas = chain === 'Ethereum'
+    ? { first: '$5–$10', setup: '$8', weekly: '$5' }
+    : { first: 'under $1', setup: '$2', weekly: 'under $1' };
   return [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
+      cost: `about ${gas.first} of gas for the first transaction on ${chain}`,
       time: '5 minutes',
     },
     {
       text: action,
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
+      cost: `$${capital} of capital and about ${gas.setup} of gas`,
       time: '15 minutes to set up',
     },
     {
       text: weeklyActionFor(p, capital, chain),
-      cost: 'about $2 of gas a week',
+      cost: `about ${gas.weekly} of gas a week`,
       time: '10 minutes a week',
     },
     {
@@ -532,6 +585,8 @@ export function radarRow(row: BoardRow): RadarRow {
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     r_cat: row.model.r_cat,
+    r_cat_peers: row.model.r_cat_peers,
+    r_cat_peer_median: row.model.r_cat_peer_median,
     growth_multiplier: row.model.growth_multiplier,
     age_factor: row.model.age_factor,
     chain_factor: row.model.chain_factor,
@@ -558,6 +613,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist: snapshot.watchlist,
     r_cat_by_category: multiples.byCategory,
     r_cat_global: multiples.global,
+    r_cat_peer_median: multiples.peerMedian,
+    r_cat_peer_count: multiples.peerCount,
     rows: board.map(radarRow),
     live,
   };

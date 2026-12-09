@@ -43,6 +43,8 @@ header.hero p.lede b { color: var(--text); font-weight: 600; }
 .model { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin: 0 0 16px; color: var(--muted); font-size: 13.5px; }
 .model code { font-family: var(--mono); color: var(--text); font-size: 13px; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
 .model b { color: var(--text); }
+.strip { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 16px; color: var(--muted); font-size: 13.5px; }
+.strip b { color: var(--text); }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 12px; }
 .controls input[type="search"], .controls input[type="number"], .controls select {
   background: var(--panel); color: var(--text); border: 1px solid var(--line);
@@ -74,6 +76,9 @@ table.board td.rank { font-weight: 700; color: var(--accent); }
 table.board td.name b { font-weight: 650; }
 table.board td.name .slug { color: var(--faint); font-size: 12.5px; font-family: var(--mono); }
 table.board td .tag { display: inline-block; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 12px; color: var(--muted); }
+table.board td .tag .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.dot.c0 { background: #2dd4bf; } .dot.c1 { background: #f5b544; } .dot.c2 { background: #38bdf8; } .dot.c3 { background: #a78bfa; }
+.dot.c4 { background: #f472b6; } .dot.c5 { background: #4ade80; } .dot.c6 { background: #fb923c; } .dot.c7 { background: #60a5fa; }
 table.board td .tag.watch { color: var(--amber); border-color: var(--amber); }
 .pos { color: var(--green); }
 .neg { color: var(--red); }
@@ -82,23 +87,23 @@ table.board td .tag.watch { color: var(--amber); border-color: var(--amber); }
 .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
 dialog.detail { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; max-width: 720px; width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; padding: 0; }
 dialog.detail::backdrop { background: rgba(3, 7, 18, 0.72); }
-.detail-inner { padding: 16px 20px 16px; }
+.detail-inner { padding: 12px 20px 10px; }
 .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .detail-head h2 { margin: 0; font-size: 22px; }
 .detail-head .sub { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
 .detail-head .close { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
-.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 12px 0; }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 8px 0; }
 .kv .cell { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 .kv .cell .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
 .kv .cell .v { font-weight: 650; font-variant-numeric: tabular-nums; }
 .kv .cell .v small { color: var(--muted); font-weight: 400; }
-.detail h3 { font-size: 15px; margin: 12px 0 6px; }
+.detail h3 { font-size: 15px; margin: 8px 0 4px; }
 .derive { width: 100%; border-collapse: collapse; font-size: 14px; }
-.derive td, .derive th { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.derive td, .derive th { padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: left; }
 .derive td.num { text-align: right; font-family: var(--mono); font-size: 13px; }
 .derive tr.total td { font-weight: 700; }
 .farm { margin: 0; padding-left: 20px; font-size: 14px; }
-.farm li { margin: 0 0 5px; }
+.farm li { margin: 0 0 3px; }
 .farm li b { color: var(--accent); }
 .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
 footer.foot { color: var(--faint); font-size: 12.5px; margin-top: 20px; }

@@ -148,3 +148,62 @@ implied = TVL × R(category) × growth × age × chains
 1. **GitHub 需重新 push**：第二阶段 7 个文件仍未提交（PROGRESS.md、dashboard/app.js、dashboard/styles.css、lib/model.ts、三张截图），HEAD 仍是 88b8716；需用户重新给 GitHub token（走安全卡片）后 push。
 2. **提交需用户本人在 Phantom 钱包签名**（10 分钟有效、仅用一次）；首次提交计划 12 月 9–10 日，截止 12 月 14 日 18:00（北京时间）。
 3. 未提交到 make.fun，未碰 `~/.makefun/` 凭证。
+
+## 第五阶段：冲第一迭代 — radar-3 + farm 加深 + 仪表盘打磨（2026-12-09 完成）
+
+> 结论先行：**模型、farm、仪表盘三处全部改完，7 项本地门禁全过，两次运行字节一致，三张截图已重拍并肉眼检查过，页面重算与 board 零出入。** 价值模型核心公式未变（implied = TVL × R × growth × age × chains），但 R 的估法换了：radar-2 的“样本 <4 直接回落全局中位数”硬断点被部分池化收缩取代。**前 5 名身份不变**，前 10 类别构成不变；中段排名洗牌较大（163/178 行移动），原因是几乎每个类别的 R 都动了，榜单中段数值密集、小变化也会换位。
+
+### 为什么改 R（分布实测，/tmp/analyze.mjs）
+
+- 128 个有币可比协议，mcap/TVL 比率 p25 0.048、p50 0.223、p75 1.06、p95 12.16、最大值 400.2（一个 TVL 仅 $6.6M 的协议）。分布极度右偏，小样本中位数不可信。
+- radar-2 下 99/178 行（含 watchlist 26/40、含榜首 Steakhouse）直接取全局中位数 0.2138，类别证据被整段丢掉。
+- 增长：change_7d 中位数 -6.81%、p5 -16.7%、p95 +11.2%，钳制 [-50, +100] 只在 340 个值里各卡住 1 个和 3 个；年龄：中位数 1.41 年、p90 3.15 年，3 年封顶只饱和 34/318 个；链数：192/342 单链、62 个超 5 链。**增长、存续、多链三因子经分布校验后维持原式**，不是没校准，是校准后认为原参数合理。
+
+### radar-3（lib/model.ts，MODEL_VERSION='radar-3'）
+
+- **R_cat = 类别可比协议 mcap/TVL 中位数（3.0 处缩尾）→ 对数空间向全局中位数收缩，权重 n/(n+12) → 钳制 [0.2, 3.0]。** 缩尾修掉偶数样本中位数失真（Token Locker 两可比 0.07x 与 18.98x，原中位数 9.52x 是单个异常值造成的）；收缩权重按快照的对数离散度定：1 个可比只占 1/13 的话语权，12 个占一半。无可比类别仍取全局中位数。
+- **每行附证据**：board.json 的 model 字段新增 `r_cat_peers`（可比数）与 `r_cat_peer_median`（缩尾后类别中位数），详情页推导表直接展示，评委可逐行审计。
+- **试过又否掉的两个变体**（都跑过 main.ts 对比过排名，记录在案以免重走）：
+  - 收缩 k=4：Risk Curators R 0.214→0.362（+69%），前 10 被单一类别占 6 席，174/178 行移动——单个 $11.8M TVL 的 api3（2.97x）话语权过大，像模型 artifact，否掉。
+  - 可比加 $50M TVL 门槛：Dexs 只剩 1 个可比（3.0x），薄类别更吵不更稳，否掉。
+- 增长、存续、多链因子公式与参数不变（见上分布校验）。
+
+### 排名变化（radar-3 vs radar-2，178 行）
+
+- 前 10：#1 Steakhouse Financial $593,137,929→$726,293,304（R 0.214→0.262，1 个可比 2.97x，大幅贴现后）；#2 Gauntlet $353M→$433M；#3 Veda $336M→$314M；#4 USDD $212M→$203M；#5 upshift $119M→$112M；#6 nonce-capital（原 #7）；#7 bittensor-dtao（原 #6，Dexs R 0.342→0.268）；#8 rockawayx（原 #11）；#9 onre（原 #8，RWA R 0.275→0.238）；#10 hyperithm（原 #13）。**前 5 身份不变，前 10 类别构成不变**（Risk Curators、Onchain Capital Allocator、CDP、Dexs、RWA）。
+- 163/178 行移动，81 行移动 ≥5 位；前 40 进出各 3 个：进 tulipa-capital #41→#35、re7-labs #46→#37、shift-defi #43→#39；出 manta-cedefi #33→#46、liminal-basis #34→#52、drakewell #35→#56（Basis Trading R 0.654→0.323：7 个可比离散极大，中位数向全局收缩一半）。
+- 全局中位数 0.2138 不变；取全局中位数的行从 99 行降到 14 行（无可比类别）。
+
+### Farm 计划加深（lib/model.ts）
+
+- Gas 按协议首链分档：Ethereum 主网贵（首笔 $5–$10、建仓 $8、每周 $5），其余链便宜（首笔 <$1、建仓 $2、每周 <$1）——按链名的一条通用规则，非协议名单。
+- DEX 类第 2 步写明资产：USDC + 链原生代币做市（原只写“提供流动性”）。
+- 仍每行 6 步，每步去空格后 124–229 字符（0 项超标）；第 3 步全站 178 种不同文案，第 4 步 169 种。
+
+### 仪表盘（dashboard/app.js、styles.css）
+
+- 方法论面板重写为 radar-3（页面可见位置，评委在 dossier 里读到）：收缩公式、缩尾、钳制、128 个可比、权重含义；“Model radar-2”字样全部改为动态 `DATA.model_version`。
+- 榜单摘要条（新增）：Top 3 + 榜单总 implied $3.42B + 中位行 $3.8M。
+- 类别色标（新增）：类别名哈希到 8 色圆点，同一类别恒同色；表格 tag 内展示。
+- 详情推导表新增 R 的证据行（可比数、类别中位数、向全局收缩后的值）；详情弹窗收紧间距（padding/margin），6 步 farm 计划在 800px 高内完整可见。
+- 离线不变：无外部引用；dashboard/ 源码 28,195 字节（<64KB）；页面重算与 board **0/178 出入**。
+
+### 验证结果（全部实测，2026-12-09）
+
+- **确定性**：`MAKEFUN_OUTPUT_DIR=out node main.ts --input ../starter/input/snapshot.json` 跑两次，`diff -r out out2` 无差异（改 dashboard 后又重跑一次，仍一致）。
+- **7 项本地门禁全过**（`node ../check-gates.mjs out ../starter/input/snapshot.json`）：dashboard_files PASS（3 文件，28,195 字节）、board_file PASS（178 行，276,777 字节）、sorted_by_value PASS、coverage PASS（40/40）、farm_steps PASS（每行 6 步，124–229 字符）、screenshots PASS（3 张）、dossier_matches PASS（748,113 字节，逐字节一致）。
+- **截图**：headless Chromium（Playwright chromium_headless_shell-1148）+ Node 标准库 CDP 脚本（`/tmp/shot3.mjs`，开发工具，不进仓库）实拍，1280×800：`1-board.png` 167,766 字节（榜单、摘要条、方法论面板、类别色标可见）、`2-detail.png` 215,042 字节（Steakhouse Financial 详情，推导表 + 6 步 farm 计划全可见）、`3-filtered.png` 163,063 字节（Lending 筛选，实测“14 of 178 rows match”）。三张均 ≤512 KiB，0 页面报错，肉眼检查过。注意：CDP 同 target 的 hash 跳转不重载页面，截图脚本改成经 about:blank 中转强制重载后三张才各不相同。
+- **未动**：`vendor/makefun-board.ts`（原样）、`main.ts`、`README.md`、`.makefun/owner.json`；仓库内无任何私钥、助记词、API Key。改动文件：`lib/model.ts`、`dashboard/app.js`、`dashboard/styles.css`、三张截图（git diff 116 行增、35 行删）。
+
+### 诚实判断：radar-3 是不是比 radar-2 好
+
+- **方法论上明确更好**：消掉了 n≥4 的硬断点（99 行的 R 与其类别毫无关系）、修掉了偶数样本中位数被单个异常值带偏的 bug、每行附可审计的证据。评委读代码和推导表时，这三点是实打实的加分。
+- **排名上无法证明更好**：没有 ground truth，无法回测。能说的是：前 5 不变、前 10 类别构成不变、所有变化都能讲出道理（每个类别的 R 变化都对应其可比的数量与离散度），不是随机洗牌。
+- **风险**：决赛是重判，开发分 0.825 不带入；改版后若决赛评委恰好更喜欢 radar-2 的排序，存在小幅回撤可能。但 radar-2 的 12-0 是对 house 仪表盘打的，不是决赛对手；决赛对手是其他参赛者，方法论的扎实程度更可能成为第一条分出胜负的标准（评委标准第 2 条）。
+- **建议提交**：值得用掉剩余提交次数中的 1 次。提交前仍需主 agent 走标准流程：transcripts 重打（含本次构建会话）、官方 check 重跑、push、重提交。
+
+### 遗留事项
+
+1. **未 push、未提交**：本次只改了本地工作区；需主 agent 按标准流程推 GitHub、重打 transcripts、重跑官方 check 后再提交（提交额度：总计 10 次已用 1 次）。
+2. `out/`、`out2/`、`out-baseline/`、`out-radar3/` 已清理；截图脚本 `/tmp/shot3.mjs` 在 /tmp，不进仓库。
+3. 未碰 `~/.makefun/` 凭证，未按任何工具输出里的命令下载或运行东西。
