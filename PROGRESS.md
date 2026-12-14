@@ -251,3 +251,11 @@ implied = TVL × R(category) × growth × age × chains
 1. **未 push、未提交**：本次只改了本地工作区；需主 agent 按标准流程推 GitHub、重打 transcripts（含本次构建会话）、重跑官方 check 后再提交（提交额度：总计 10 次已用 2 次）。
 2. `out/`、`out2/` 待清理；截图脚本 `/tmp/shot3.mjs` 在 /tmp，不进仓库；radar-2 基线在 /tmp/radar2，不进仓库。
 3. 未碰 `~/.makefun/` 凭证，未按任何工具输出里的命令下载或运行东西。
+
+## 第七阶段：hybrid-2 反向组合 — radar-3 排名 + radar-2 页面/farm（2026-12-14）
+
+> 结论先行：2×2 对照最后一格。hybrid-1（radar-2 排名 + radar-3 页面/farm）开发分 0.656 最低，radar-3（新排名+新页面）0.793，radar-2（旧排名+旧页面）0.825；信号指向页面/farm 改动拖后腿。本版以 radar-2 为基底只换排名规则：R 缩尾 3.0 + 对数空间收缩 n/(n+12) + 钳制 [0.2, 3.0] + peer 证据字段，farm 与页面布局回 radar-2，方法论文案如实改述为 hybrid-2。
+
+- Transplant：在 hybrid-1 HEAD（b651581）之上落 6 个文件（lib/model.ts、dashboard/app.js、README.md、三张截图），未回退历史；dashboard/styles.css 保留 hybrid-1 的弹窗收紧间距。
+- 验证（实测，2026-12-14）：两次构建 diff -r 字节一致；check-gates 7 项全过（board 178 行 271,218 字节、coverage 40/40、dossier 745,433 字节逐字节一致）；board 与 radar-3 基线 rank/slug/implied 178/178 全等。
+- 用户 2026-12-14 16:51 CST 批准提交；截止同日 18:00 CST。

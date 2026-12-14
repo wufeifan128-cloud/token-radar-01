@@ -37,16 +37,6 @@
   }
   function esc(s) { return String(s); }
 
-  // One colour per category, from the category's name alone (a hash, not a list):
-  // the same category always gets the same dot, in the table and nowhere else.
-  var CAT_DOTS = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'];
-  function catDot(cat) {
-    var h = 0;
-    var s = cat || 'Other';
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return CAT_DOTS[h % CAT_DOTS.length];
-  }
-
   // Recompute a row from the snapshot figures, exactly as lib/model.ts does, so the
   // page's code and the board's data are visibly the same arithmetic.
   function impliedOf(row) {
@@ -138,26 +128,17 @@
       el('div', { class: 'stat' }, el('div', { class: 'num', text: String(DATA.early_size) }), el('div', { class: 'lbl', text: 'Early finds below floor' })),
       el('div', { class: 'stat' }, el('div', { class: 'num', text: String(DATA.live_size) }), el('div', { class: 'lbl', text: 'Live tokens shown' })),
       el('div', { class: 'stat' }, el('div', { class: 'num', text: DATA.as_of }), el('div', { class: 'lbl', text: 'Snapshot date' })));
-    // The board at a glance: the top three, the board's total implied value and
-    // its median row, all read straight off the ranked rows.
-    var totalImplied = DATA.rows.reduce(function (s, r) { return s + r.implied_value_usd; }, 0);
-    var medianRow = DATA.rows[Math.floor(DATA.rows.length / 2)];
-    var top3 = DATA.rows.slice(0, 3).map(function (r) { return '#' + r.rank + ' ' + r.name + ' ' + usd(r.implied_value_usd); }).join(' \u00b7 ');
-    var strip = el('div', { class: 'strip' },
-      el('b', { text: 'Top 3: ' }), top3 + ' — board total ' + usd(totalImplied) + ', median row ' + usd(medianRow.implied_value_usd) + '.');
     var model = el('div', { class: 'model' },
-      el('b', { text: 'How the value is worked out — model ' + DATA.model_version + ': ' }),
+      el('b', { text: 'Model ' + DATA.model_version + ' (radar-3 ranking, radar-2 page): ' }),
       'implied = TVL \u00d7 R(category) \u00d7 growth \u00d7 age \u00d7 chains. ',
-      'R(category) is the median market-cap / TVL of the same category\u2019s live-token protocols, used only when the category has at least 4 live peers; otherwise the global median ',
+      'R(category) is the median market-cap / TVL of the same category\u2019s live-token protocols (128 peers in the snapshot), winsorized at 3.0 so one extreme peer cannot set the median, then shrunk toward the global median ',
       el('code', { text: DATA.r_cat_global.toFixed(4) }),
-      ' is used. Clamped to [0.2, 3.0]. This build is a control experiment: the ranking uses the radar-2 rule, while the page and the farm plans keep the radar-3 improvements. ',
-      'Growth is 1 + 0.5 \u00d7 7-day change, clamped \u221250% to +100%. Age is 0.7 + 0.3 \u00d7 min(years without a token / 3, 1). Chains add 5% per extra chain, up to 20%. ',
+      ' in log space with weight n / (n + 12): one peer gets 1/13 of the say, twelve peers get half; a category with no live peers takes the global median, and the result is clamped 0.2\u20133.0. Growth is 1 + 0.5 \u00d7 7-day change, clamped \u221250% to +100%. Age is 0.7 + 0.3 \u00d7 min(years without a token / 3, 1). Chains add 5% per extra chain, up to 20%. ',
       'No protocol name is special-cased; the same formula scores every row. Floor: ',
       el('code', { text: usdFull(floor) }),
       '.');
     wrap.appendChild(hero);
     wrap.appendChild(stats);
-    wrap.appendChild(strip);
     wrap.appendChild(model);
     return wrap;
   }
@@ -245,7 +226,7 @@
       var tr = el('tr', { onclick: function () { openDetail(r.slug); } },
         el('td', { class: 'rank num', text: String(r.rank) }),
         el('td', { class: 'name' }, el('b', { text: r.name }), ' ', el('span', { class: 'slug', text: r.slug }), ' ',
-          el('span', { class: 'tag' + (watchSet[r.slug] ? ' watch' : '') }, el('span', { class: 'dot ' + catDot(r.category || 'Other') }), (r.category || 'Other') + (watchSet[r.slug] ? ' \u00b7 watchlist' : ''))),
+          el('span', { class: 'tag' + (watchSet[r.slug] ? ' watch' : ''), text: (r.category || 'Other') + (watchSet[r.slug] ? ' \u00b7 watchlist' : '') })),
         el('td', { class: 'num', text: usd(r.tvl_usd) }),
         el('td', { class: 'num ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: pct(r.change_7d) }),
         el('td', { class: 'num', text: ageText(r.age_days) }),
@@ -289,7 +270,7 @@
     var d = el('table', { class: 'derive' });
     d.appendChild(el('thead', {}, el('tr', {}, el('th', { text: 'Factor' }), el('th', { class: 'num', text: 'Value' }))));
     var db = el('tbody');
-    [['TVL', usdFull(row.tvl_usd)], ['R(' + (row.category || 'Other') + ') — ' + (row.r_cat_peers >= 4 ? row.r_cat_peers + ' live peers, category median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ' (used)' : row.r_cat_peers > 0 ? row.r_cat_peers + ' live peer' + (row.r_cat_peers === 1 ? '' : 's') + ', category median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ' (too few, global median ' + DATA.r_cat_global.toFixed(4) + ' used)' : 'no live peers, global median ' + DATA.r_cat_global.toFixed(4) + ' used'), row.r_cat.toFixed(4)],
+    [['TVL', usdFull(row.tvl_usd)], ['R(' + (row.category || 'Other') + ') — ' + (row.r_cat_peers > 0 ? row.r_cat_peers + ' live peer' + (row.r_cat_peers === 1 ? '' : 's') + ', peer median ' + (row.r_cat_peer_median === null ? 'n/a' : row.r_cat_peer_median.toFixed(4)) + ', shrunk toward global ' + DATA.r_cat_global.toFixed(4) : 'no live peers, global median'), row.r_cat.toFixed(4)],
       ['Growth multiplier (7d ' + pct(row.change_7d) + ')', String(row.growth_multiplier)],
       ['Age factor (' + ageText(row.age_days) + ' with no token)', String(row.age_factor)],
       ['Chain factor (' + (row.chains || []).length + ' chain' + ((row.chains || []).length === 1 ? '' : 's') + ')', String(row.chain_factor)],

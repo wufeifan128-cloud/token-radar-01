@@ -6,25 +6,17 @@
 //
 //   implied = TVL x R_cat x growth x age_factor x chain_factor
 //
-//   R_cat        the median mcap/TVL of the same category's live-token protocols,
-//                used only when the category has at least 4 live peers; otherwise
-//                the global median (128 live peers in the snapshot) is used. The
-//                result is clamped to [0.2, 3.0]. This is the radar-2 rule, restored
-//                whole for a control experiment: radar-3 replaced it with a
-//                winsorized, shrunk blend and its dev rate fell (0.825 to 0.793),
-//                so this build keeps radar-3's page and farm improvements and asks
-//                whether the ranking rule was the cause. The peer evidence is still
-//                published per row (peer count, raw category median), but the median
-//                is used as-is when the category has >= 4 peers and ignored below
-//                that — no winsorizing, no shrinkage.
-//   growth       1 + 0.5 x clamp(change_7d, -50, 100) / 100. The snapshot's own
-//                distribution: median -6.8%, p5 -16.7%, p95 +11.2%; the clamp binds
-//                for 1 of 340 reported values below -50 and 3 above +100.
-//   age_factor   0.7 + 0.3 x min(age_years / 3, 1); unknown listing date counts as 1 year.
-//                Median age 1.41y, p90 3.15y: the 3-year cap saturates only 34 of 318
-//                dated protocols, so the factor still separates most of the board.
-//   chain_factor 1 + 0.05 x min(chains - 1, 4), capped at 1.2. 192 of 342 pre-token
-//                protocols run on one chain; 62 run on more than five.
+//   R_cat        the category's live-token peers' median mcap/TVL, winsorized at 3.0,
+//                then shrunk toward the global median in log space with weight
+//                n / (n + 12): one peer gets 1/13 of the say, twelve peers get half.
+//                Winsorizing fixes the even-n median (one extreme peer cannot set a
+//                two-protocol median). The result is clamped to [0.2, 3.0]; a
+//                category with no live peers takes the global median. This is the
+//                radar-3 ranking rule on the radar-2 page and farm plans (hybrid-2),
+//                the reverse of hybrid-1, so the two hybrids isolate ranking vs page.
+//   growth       1 + 0.5 x clamp(change_7d, -50, 100) / 100
+//   age_factor   0.7 + 0.3 x min(age_years / 3, 1); unknown listing date counts as 1 year
+//   chain_factor 1 + 0.05 x min(chains - 1, 4), capped at 1.2
 //
 // The board covers the whole watchlist (the floor, never the ceiling) and adds every
 // other rankable pre-token protocol below the floor: one that records no token and is
@@ -56,7 +48,8 @@ export interface Snapshot {
 
 /** The model's constants, as the dashboard states them. */
 export interface ModelConstants {
-  rcat_min_samples: number;
+  rcat_shrink_k: number;
+  rcat_winsorize: number;
   rcat_clamp_low: number;
   rcat_clamp_high: number;
   rcat_fallback: number;
@@ -72,7 +65,8 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  rcat_min_samples: 4,
+  rcat_shrink_k: 12,
+  rcat_winsorize: 3.0,
   rcat_clamp_low: 0.2,
   rcat_clamp_high: 3.0,
   rcat_fallback: 0.5,
@@ -88,7 +82,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'hybrid-1';
+export const MODEL_VERSION = 'hybrid-2';
 
 /** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
@@ -219,13 +213,12 @@ function clamp(v: number, lo: number, hi: number): number {
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
 /**
- * The category multiples, by the radar-2 rule: for every category, the median
- * mcap/TVL of its live-token protocols, used only when the category has at least
- * `rcat_min_samples` of them; anything thinner falls back to the global median,
- * so a one-protocol category cannot set its own multiple. The raw median is used
- * as-is — no winsorizing, no shrinkage. The peer evidence (each category's raw
- * median and peer count) is published alongside, so the dashboard can show why a
- * row got its multiple. Everything here is computed from the snapshot itself.
+ * The category multiples: for every category, the median mcap/TVL of its live-token
+ * protocols, winsorized at the model's cap so one extreme peer (the snapshot's largest
+ * ratio is 400x, on $6.6M of TVL) cannot set a two-protocol median, then shrunk
+ * toward the global median in log space with weight n / (n + k). Multiples are
+ * multiplicative, so the blend is geometric. A category with no live peers takes the
+ * global median. Everything here is computed from the snapshot itself.
  */
 export function categoryMultiples(
   protocols: SnapshotProtocol[],
@@ -250,11 +243,14 @@ export function categoryMultiples(
   const peerMedian: Record<string, number> = {};
   const peerCount: Record<string, number> = {};
   for (const [key, ratios] of byCat) {
-    const sorted = [...ratios].sort((a, b) => a - b);
-    peerMedian[key] = median(sorted);
-    peerCount[key] = ratios.length;
-    if (ratios.length < model.rcat_min_samples) continue;
-    byCategory[key] = clamp(median(sorted), model.rcat_clamp_low, model.rcat_clamp_high);
+    const winsorized = ratios.map((r) => Math.min(r, model.rcat_winsorize)).sort((a, b) => a - b);
+    const peer = median(winsorized);
+    const n = ratios.length;
+    const w = n / (n + model.rcat_shrink_k);
+    const blended = Math.exp(w * Math.log(peer) + (1 - w) * Math.log(global));
+    byCategory[key] = clamp(blended, model.rcat_clamp_low, model.rcat_clamp_high);
+    peerMedian[key] = peer;
+    peerCount[key] = n;
   }
   return { byCategory, global, peerMedian, peerCount };
 }
@@ -268,7 +264,7 @@ export function rCatFor(
   return multiples.byCategory[key] ?? multiples.global;
 }
 
-/** The peer evidence behind one protocol's multiple: how many live peers its category has, and their raw median. The median is only used when the category has at least rcat_min_samples peers; below that the global median applies. */
+/** The peer evidence behind one protocol's multiple: how many live peers its category has, and their winsorized median. */
 export function rCatPeersFor(
   protocol: SnapshotProtocol,
   multiples: { peerMedian: Record<string, number>; peerCount: Record<string, number> },
@@ -428,7 +424,7 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of USDC plus the chain's native token as liquidity in ${name}'s main pool on ${chain} and keep the position open.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${name} and use the bridged funds in its app.`;
   if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt.`;
   if (c.includes('perpetual') || c.includes('derivative')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedge.`;
@@ -497,110 +493,30 @@ function holdActionFor(p: SnapshotProtocol, capital: number, hold: number): stri
   return `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`;
 }
 
-/** The wallet a chain's farmer uses: a generic rule on the chain's name alone. Most
- * chains in the snapshot are EVM chains; the named families are the exceptions. */
-function walletFor(chain: string): string {
-  const c = chain.toLowerCase();
-  if (c.includes('solana')) return 'Solana wallet such as Phantom or Solflare';
-  if (c.includes('bitcoin')) return 'Bitcoin wallet such as Unisat or Xverse';
-  if (c.includes('sui')) return 'Sui wallet such as Sui Wallet';
-  if (c.includes('aptos')) return 'Aptos wallet such as Petra';
-  if (c.includes('stellar')) return 'Stellar wallet such as Freighter';
-  if (c.includes('ripple') || c.includes('xrp')) return 'XRP Ledger wallet such as Xaman';
-  if (c.includes('algorand')) return 'Algorand wallet such as Pera';
-  if (c.includes('proton')) return 'Proton wallet';
-  if (c.includes('tron')) return 'Tron wallet such as TronLink';
-  if (c.includes('starknet')) return 'Starknet wallet such as Argent or Braavos';
-  if (c.includes('bittensor')) return 'Bittensor wallet such as the subtensor wallet';
-  if (c.includes('bifrost')) return 'Polkadot wallet such as Talisman or SubWallet';
-  if (c.includes('stacks')) return 'Stacks wallet such as Leather';
-  if (c.includes('qubic')) return 'Qubic wallet';
-  if (c.includes('canton')) return 'Canton wallet';
-  if (c.includes('cosmos') || c.includes('osmosis') || c.includes('neutron') || c.includes('injective') || c.includes('kujira') || c.includes('sei') || c.includes('xion') || c.includes('noble') || c.includes('provenance') || c.includes('kava')) return 'Cosmos wallet such as Keplr';
-  return 'EVM wallet such as MetaMask or Rabby';
-}
-
-/** What to claim, by category: the same branch order as weeklyActionFor, so a
- * category never lands on the wrong claim. Every variant keeps the safety rule:
- * claim only from the link the protocol itself publishes, and never pay to claim. */
-function claimFor(p: SnapshotProtocol): string {
-  const c = (p.category ?? '').toLowerCase();
-  const name = p.name;
-  if (c.includes('yield aggregator')) return `claim the vault yield on ${name} from the vault page`;
-  if (c.includes('liquidity manager')) return `claim the managed fees on ${name} from the position page`;
-  if (c.includes('basis trading')) return `claim the basis yield on ${name} from the position page`;
-  if (c.includes('curator') || c.includes('allocator')) return `claim the vault yield on ${name} from the vault page`;
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `claim the points on ${name} from the rewards page`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `claim the trading fees and LP rewards on ${name} from the pool page`;
-  if (c.includes('bridge')) return `check the bridge rewards page on ${name} and claim the points`;
-  if (c.includes('staking') || c.includes('restak')) return `claim the staking rewards on ${name} from the staking page`;
-  if (c.includes('perpetual') || c.includes('derivative')) return `settle the funding on ${name} and claim any rebate`;
-  if (c.includes('options')) return `settle the expired option on ${name} and claim the payout`;
-  if (c.includes('prediction')) return `settle the market position on ${name} and claim the winnings`;
-  if (c.includes('stable')) return `claim the accrued yield on the stable asset on ${name}`;
-  if (c.includes('rwa')) return `claim the yield distribution on ${name}`;
-  if (c.includes('insurance')) return `confirm any cover payout on ${name} on the policy page`;
-  if (c.includes('payment')) return `check the payment rewards page on ${name} and claim the rewards`;
-  if (c.includes('governance')) return `claim the governance rewards on ${name}`;
-  if (c.includes('launchpad')) return `claim the allocation on ${name}`;
-  return `check the points or rewards page on ${name}`;
-}
-
-/** What the farm log records, by category: the same branch order as the other
- * category functions, so the log matches what the plan actually did. */
-function logFor(p: SnapshotProtocol): string {
-  const c = (p.category ?? '').toLowerCase();
-  if (c.includes('yield aggregator')) return 'the vault, the strategy changes and every harvest';
-  if (c.includes('liquidity manager')) return 'the range resets and the fees collected';
-  if (c.includes('basis trading')) return 'the funding rates and every roll';
-  if (c.includes('curator') || c.includes('allocator')) return 'the vault, the shares and every allocation change';
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'the collateral ratio, the borrowed amount and the interest';
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return 'the pool, the price range and the fees collected';
-  if (c.includes('bridge')) return 'the amounts bridged each way and the fees paid';
-  if (c.includes('staking') || c.includes('restak')) return 'the receipt, the rewards accrued and the unlock date';
-  if (c.includes('perpetual') || c.includes('derivative')) return 'the margin, the funding paid and the hedge size';
-  if (c.includes('options')) return 'the expiries, the premiums and the payouts';
-  if (c.includes('prediction')) return 'the markets played, the stakes and the outcomes';
-  if (c.includes('stable')) return 'the minted amount and every peg check';
-  if (c.includes('rwa')) return 'the asset amount and the yield accrued';
-  if (c.includes('insurance')) return 'the policy, the cover amount and the expiry';
-  if (c.includes('payment')) return 'the payments sent and every receipt';
-  if (c.includes('governance')) return 'the votes cast and every proposal';
-  if (c.includes('launchpad')) return 'the allocations and every sale joined';
-  return 'the wallet, the dates and every transaction';
-}
-
 /**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is
  * derived from the protocol's own record (category, chains, TVL, age), never from a
- * hand-written list of names. Gas is priced by the protocol's first chain: Ethereum
- * mainnet is the expensive outlier, every other chain in the snapshot runs an action
- * for under a dollar — one generic rule on the chain's name, applied to every row.
- * The wallet (step 1) follows the first chain's family, the claim (step 5) and the
- * farm log (step 6) follow the category, so no two categories share the same plan.
+ * hand-written list of names.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
-  const gas = chain === 'Ethereum'
-    ? { first: '$5–$10', setup: '$8', weekly: '$5' }
-    : { first: 'under $1', setup: '$2', weekly: 'under $1' };
   return [
     {
-      text: `Use a fresh ${walletFor(chain)} that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: `about ${gas.first} of gas for the first transaction on ${chain}`,
+      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+      cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
     {
       text: action,
-      cost: `$${capital} of capital and about ${gas.setup} of gas`,
+      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
       time: '15 minutes to set up',
     },
     {
       text: weeklyActionFor(p, capital, chain),
-      cost: `about ${gas.weekly} of gas a week`,
+      cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
@@ -609,12 +525,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, ${claimFor(p)} — claim only from the link the protocol itself publishes, and never pay to claim.`,
+      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Write ${logFor(p)} in a farm log so you can repeat the position or unwind it.`,
+      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },

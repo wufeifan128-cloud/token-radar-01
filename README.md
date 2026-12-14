@@ -17,15 +17,19 @@ a detail view for every protocol, and the steps to farm it.
 > this radar's own estimate from the snapshot's figures, not a prediction of
 > whether or when a token launches.
 
-## Model (radar-2)
+## Model (hybrid-2: radar-3 ranking, radar-2 page and farm plans)
 
 ```
 implied = TVL × R(category) × growth × age × chains
 ```
 
 - **R(category)**: the median market-cap / TVL of the same category's
-  live-token protocols (at least 4 comparables, else the global median),
-  clamped to [0.2, 3.0]. On this snapshot the global median is 0.205.
+  live-token protocols (128 peers in the snapshot), winsorized at 3.0 so
+  one extreme peer cannot set the median, then shrunk toward the global
+  median in log space with weight n / (n + 12) — one peer gets 1/13 of
+  the say, twelve peers get half. A category with no live peers takes the
+  global median; the result is clamped to [0.2, 3.0]. On this snapshot
+  the global median is 0.2138.
 - **growth**: `1 + 0.5 × clamp(change_7d, −50%, +100%) / 100`.
 - **age**: `0.7 + 0.3 × min(years with no token / 3, 1)`; unknown listing
   date counts as 1 year.
